@@ -12,8 +12,12 @@ import pandas as pd
 
 from .backtest import (
     COST_SENSITIVITY_BPS,
+    CRISIS_PAIRS,
+    CRISIS_WINDOWS,
     DEFAULT_COST_BPS,
     RULES,
+    crisis_strategies,
+    crisis_table,
     first_complete_signal,
     headline_strategies,
     metrics_table,
@@ -144,6 +148,23 @@ def run_backtest(args: argparse.Namespace) -> int:
     subperiods = subperiod_table(headline, cash)
     stress = stress_table(headline)
 
+    # Each pair goes live at its own first ratio, so only the earliest-starting rows share a window.
+    crisis_start = first_complete_signal(signals, [f"ratio:{CRISIS_PAIRS[0]}", "vix", "rv21"])
+    crisis = run_suite(panel, signals, crisis_strategies(), crisis_start, args.cost_bps)
+    first_day = min(result.returns.index[0] for result in crisis.values())
+    crisis_metrics = metrics_table(
+        {name: result for name, result in crisis.items() if result.returns.index[0] == first_day}, cash
+    )
+    crisis_windows = crisis_table(crisis)
+    crisis_lead_lag = pd.concat(
+        [
+            lead_lag_table(panel, signals, crisis[strategy_name("binary", pair)], pair, windows=CRISIS_WINDOWS)
+            .assign(pair=pair)
+            for pair in CRISIS_PAIRS
+        ],
+        ignore_index=True,
+    )
+
     _write_csv(signals, out / "signals.csv")
     _write_csv(returns_frame(headline), out / "headline_returns.csv")
     _write_csv(spy_weight_frame(headline), out / "headline_spy_weights.csv")
@@ -157,11 +178,17 @@ def run_backtest(args: argparse.Namespace) -> int:
     _write_csv(wf_selections, out / "walk_forward_selections.csv", index=False)
     _write_csv(regressions, out / "regressions.csv", index=False)
     _write_csv(oos, out / "oos_r2.csv", index=False)
+    _write_csv(crisis_metrics, out / "crisis_metrics.csv")
+    _write_csv(crisis_windows, out / "crisis_windows.csv", index=False)
+    _write_csv(crisis_lead_lag, out / "crisis_lead_lag.csv", index=False)
+    _write_csv(returns_frame(crisis), out / "crisis_returns.csv")
+    _write_csv(spy_weight_frame(crisis), out / "crisis_spy_weights.csv")
     info = {
         "main_pair": MAIN_PAIR,
         "cost_bps": args.cost_bps,
         "headline_first_signal": headline_start.strftime("%Y-%m-%d"),
         "pair_grid_first_signal": grid_start.strftime("%Y-%m-%d"),
+        "crisis_first_signal": crisis_start.strftime("%Y-%m-%d"),
         "data_end": panel.index[-1].strftime("%Y-%m-%d"),
     }
     (out / "run_info.json").write_text(json.dumps(info, indent=2) + "\n")

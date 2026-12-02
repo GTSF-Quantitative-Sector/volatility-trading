@@ -29,7 +29,19 @@ STRESS_WINDOWS = (
     ("2022 bear market", "2022-01-03", "2022-10-12"),
     ("Aug 2024 yen carry unwind", "2024-07-16", "2024-08-05"),
     ("Apr 2025 tariff shock", "2025-02-19", "2025-04-08"),
+    ("Nov 2025 AI valuation scare", "2025-10-29", "2025-11-20"),
+    ("Nov 2026 AI selloff", "2026-10-06", "2026-11-20"),
 )
+
+# VIX3M starts in September 2009, so 2008 can only be tested with the 12M and 6M tenors.
+CRISIS_WINDOWS = (
+    ("2008 financial crisis", "2007-10-09", "2009-03-09"),
+    ("Fall 2008 Lehman crash", "2008-08-11", "2008-11-20"),
+    ("2010 flash crash and euro crisis", "2010-04-23", "2010-07-02"),
+) + STRESS_WINDOWS
+CRISIS_PAIRS = ("12M/1M", "6M/1M", "3M/1M")
+CRISIS_RULES = ("binary", "bands")
+RECOVERY_DAYS = 63
 
 
 @dataclass
@@ -209,6 +221,10 @@ def pair_grid_strategies() -> list[tuple[str, str]]:
     return [(rule, pair) for rule in RULES for pair in tenor_pairs()]
 
 
+def crisis_strategies() -> list[tuple[str, str]]:
+    return [(rule, pair) for pair in CRISIS_PAIRS for rule in CRISIS_RULES]
+
+
 def max_drawdown(returns: pd.Series) -> float:
     equity = (1.0 + returns).cumprod()
     return float((equity / equity.cummax() - 1.0).min())
@@ -262,10 +278,13 @@ def metrics_table(results: dict[str, BacktestResult], cash: pd.Series) -> pd.Dat
     return table
 
 
-def stress_table(results: dict[str, BacktestResult]) -> pd.DataFrame:
+def stress_table(
+    results: dict[str, BacktestResult],
+    windows: tuple[tuple[str, str, str], ...] = STRESS_WINDOWS,
+) -> pd.DataFrame:
     """Compounded return from the close on `start` to the close on `end` for each strategy."""
     rows = []
-    for label, start, end in STRESS_WINDOWS:
+    for label, start, end in windows:
         row = {"window": label, "start": start, "end": end}
         for name, result in results.items():
             index = result.returns.index
@@ -274,6 +293,42 @@ def stress_table(results: dict[str, BacktestResult]) -> pd.DataFrame:
             row[name] = float((1.0 + window).prod() - 1.0) if covered else np.nan
         rows.append(row)
     return pd.DataFrame(rows).set_index("window")
+
+
+def crisis_table(
+    results: dict[str, BacktestResult],
+    windows: tuple[tuple[str, str, str], ...] = CRISIS_WINDOWS,
+    recovery_days: int = RECOVERY_DAYS,
+) -> pd.DataFrame:
+    """One row per window and live strategy: the SPY peak-to-trough return, the strategy's
+    own worst drawdown inside the window, its SPY exposure, and the return over the
+    `recovery_days` sessions after the trough, or fewer if the data ends sooner."""
+    rows = []
+    for label, start, end in windows:
+        peak, trough = pd.Timestamp(start), pd.Timestamp(end)
+        for name, result in results.items():
+            returns = result.returns
+            if returns.index[0] > peak or returns.index[-1] < trough:
+                continue
+            window = returns[(returns.index > peak) & (returns.index <= trough)]
+            equity = (1.0 + window).cumprod()
+            after = returns[returns.index > trough].iloc[:recovery_days]
+            spy_weight = result.weights["SPY"]
+            rows.append(
+                {
+                    "window": label,
+                    "peak": start,
+                    "trough": end,
+                    "strategy": name,
+                    "peak_to_trough_return": float(equity.iloc[-1] - 1.0),
+                    "worst_drawdown": float((equity / equity.cummax().clip(lower=1.0) - 1.0).min()),
+                    "avg_spy_weight": float(spy_weight.loc[peak:trough].mean()),
+                    "spy_weight_at_trough": float(spy_weight.loc[trough]),
+                    "recovery_return": float((1.0 + after).prod() - 1.0) if len(after) else np.nan,
+                    "recovery_days": len(after),
+                }
+            )
+    return pd.DataFrame(rows)
 
 
 def returns_frame(results: dict[str, BacktestResult]) -> pd.DataFrame:

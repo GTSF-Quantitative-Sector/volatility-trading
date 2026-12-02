@@ -16,6 +16,7 @@ All pipeline code lives in the `vol_trading/` package and uses relative imports.
 - `vol_trading/signals.py` builds the daily panel and the tenor-pair ratios and z-scores.
 - `vol_trading/backtest.py` is the monthly rebalance engine, the strategy rules, the benchmarks, and the metrics.
 - `vol_trading/stats.py` holds the predictive regressions, out-of-sample R-squared, stress lead/lag table, subperiods, and walk-forward.
+- `vol_trading/timing_experiment.py` and `run_timing_experiment.py` are an isolated phase 5 experiment: monthly, weekly, and daily signal checks crossed with re-entry hysteresis for the binary rule on `3M/1M` and `12M/1M`, with timing-placebo and block-bootstrap p-values. Output goes to `results/timing_experiment/`.
 - `notebooks/term_structure_backtest.ipynb` reads `results/` and draws the P&L, drawdown, tenor heatmap, and regression charts. Do not commit it with outputs.
 - `tests/` holds pytest checks for trade timing, z-score windows, costs, metrics, and parsers. Run `python -m pytest`.
 - `polygon-api-demo.ipynb` is a reference for Massive endpoints, not part of the pipeline.
@@ -62,6 +63,7 @@ Massive `SPY.csv` is still downloaded by `ingest` for later use, starting `2023-
 - Rules: `binary` holds SPY when the ratio is above 1; `bands` holds 0, 0.5, or 1 below 0.95, between 0.95 and 1.05, and above 1.05; `zscore` holds 1 at z of 0 or higher, 0.5 from -1 to 0, and 0 below -1.
 - Benchmarks: SPY buy-and-hold, 60/40 SPY/IEF rebalanced monthly, SPY when VIX is below 20, and SPY sized to 15% volatility from 21-day realized volatility, capped at 1.
 - The headline run starts at the first month end with the `3M/1M` z-score, 2010-09-30. The tenor grid starts at the first month end with every pair's z-score, 2012-01-31. Do not compare Sharpe ratios across those two windows.
+- The crisis run reaches 2008 with the binary and bands rules on `12M/1M`, `6M/1M`, and `3M/1M`, starting at the first `12M/1M` month end, 2007-01-31. VIX6M starts in 2008 and VIX3M in September 2009, so those pairs go live later and only the `12M/1M` rows and benchmarks share the 2007 start in `crisis_metrics.csv`. `crisis_windows.csv` reports each `CRISIS_WINDOWS` peak-to-trough return, the strategy's worst drawdown inside the window, its SPY exposure, and the 63-session recovery after the trough.
 - Regressions use daily overlapping forward windows, standardized regressors, and Newey-West errors with lags equal to the horizon. Out-of-sample forecasts at month end train only on days whose forward window had closed.
 
 ## Run

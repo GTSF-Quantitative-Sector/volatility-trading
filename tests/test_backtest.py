@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from vol_trading.backtest import performance_metrics, run_suite, simulate, max_drawdown
+from vol_trading.backtest import BacktestResult, crisis_table, performance_metrics, run_suite, simulate, max_drawdown
 from vol_trading.public_data import parse_cboe_csv, parse_fred_csv
 from vol_trading.signals import month_end_dates, rolling_zscore
 from vol_trading.stats import forward_targets
@@ -75,6 +75,28 @@ def test_metrics_match_hand_calculation():
     assert max_drawdown(returns) == pytest.approx(-0.5)
     assert metrics["cagr"] == pytest.approx((1.1 * 0.5 * 1.2) ** (1 / years) - 1.0)
     assert metrics["sharpe"] == pytest.approx(returns.mean() / returns.std() * np.sqrt(252))
+
+
+def test_crisis_table_measures_from_the_peak_close_and_skips_strategies_not_yet_live():
+    days = pd.bdate_range("2024-01-01", periods=6)
+    returns = pd.Series([0.5, -0.1, 0.05, -0.2, 0.1, 0.1], index=days)
+    weights = pd.DataFrame({"SPY": [1.0, 1.0, 0.5, 0.0, 0.0, 1.0], "IEF": 0.0, "CASH": 0.0}, index=days)
+    weights["CASH"] = 1.0 - weights["SPY"]
+    live = BacktestResult("live", returns, weights, returns * 0.0, returns * 0.0)
+    late = BacktestResult("late", returns.iloc[2:], weights.iloc[2:], returns.iloc[2:] * 0.0, returns.iloc[2:] * 0.0)
+    window = (("drop", days[0].strftime("%Y-%m-%d"), days[3].strftime("%Y-%m-%d")),)
+
+    table = crisis_table({"live": live, "late": late}, windows=window, recovery_days=5)
+
+    assert list(table["strategy"]) == ["live"]
+    row = table.iloc[0]
+    assert row["peak_to_trough_return"] == pytest.approx(0.9 * 1.05 * 0.8 - 1.0)
+    # The first session after the peak already loses 10%, so the drawdown counts it.
+    assert row["worst_drawdown"] == pytest.approx(0.9 * 1.05 * 0.8 - 1.0)
+    assert row["avg_spy_weight"] == pytest.approx(0.625)
+    assert row["spy_weight_at_trough"] == 0.0
+    assert row["recovery_return"] == pytest.approx(1.1 * 1.1 - 1.0)
+    assert row["recovery_days"] == 2
 
 
 def test_forward_targets_use_only_later_days():

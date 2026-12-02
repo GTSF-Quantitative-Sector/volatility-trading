@@ -183,6 +183,7 @@ def lead_lag_table(
     strategy: BacktestResult,
     pair: str = MAIN_PAIR,
     lookback: int = LEAD_LOOKBACK_DAYS,
+    windows: tuple[tuple[str, str, str], ...] = STRESS_WINDOWS,
 ) -> pd.DataFrame:
     """When the daily ratio inverted, when the monthly strategy exited and re-entered,
     measured against each stress window's SPY peak and trough.
@@ -195,7 +196,7 @@ def lead_lag_table(
     weight = strategy.weights["SPY"]
     index = panel.index
     rows = []
-    for label, start, end in STRESS_WINDOWS:
+    for label, start, end in windows:
         peak, trough = pd.Timestamp(start), pd.Timestamp(end)
         if peak < weight.index[0]:
             continue
